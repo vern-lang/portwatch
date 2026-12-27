@@ -49,7 +49,9 @@ jobs:
 
       - name: Build .deb package
         run: |
+          mv vern.toml /tmp/vern.toml.bak
           PULSE_DIR=/tmp/pulse ./packaging/build-deb.sh
+          mv /tmp/vern.toml.bak vern.toml
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4
