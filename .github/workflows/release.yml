@@ -25,11 +25,15 @@ jobs:
             dpkg-dev git curl tar
 
       - name: Install Vern compiler from seed
+        env:
+          GH_TOKEN: ${{ secrets.VERN_CI_TOKEN }}
         run: |
-          git clone --depth 1 https://github.com/vern-lang/vern.git /tmp/vern
-          curl -fsSL --proto '=https' \
-            -o /tmp/vern-seed \
-            https://github.com/vern-lang/vern/releases/download/v0.1.0-seed/vern-linux-x86_64
+          if [ -z "$GH_TOKEN" ]; then
+            echo "error: secret VERN_CI_TOKEN is not set (needs read-only contents access to vern-lang/vern and vern-lang/pulse)" >&2
+            exit 1
+          fi
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/vern-lang/vern.git" /tmp/vern
+          gh release download v0.1.0-seed -R vern-lang/vern -p vern-linux-x86_64 -O /tmp/vern-seed
           echo "95ab643ffefc584d0a921e85a0ff4cd6a6d7c67393c01d826c54834acfa94e96  /tmp/vern-seed" | sha256sum -c -
           chmod +x /tmp/vern-seed
           mkdir -p "$HOME/.local/bin" "$HOME/.local/share/vern"
@@ -38,8 +42,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Checkout Pulse
+        env:
+          GH_TOKEN: ${{ secrets.VERN_CI_TOKEN }}
         run: |
-          git clone --depth 1 https://github.com/vern-lang/pulse.git /tmp/pulse
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/vern-lang/pulse.git" /tmp/pulse
 
       - name: Build .deb package
         run: |
@@ -56,6 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          gh release upload "${GITHUB_REF_NAME}" dist/*.deb --clobber || \
           gh release create "${GITHUB_REF_NAME}" dist/*.deb \
             --title "PortWatch ${GITHUB_REF_NAME}" \
             --generate-notes
