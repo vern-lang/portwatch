@@ -21,7 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 llvm-18 llvm-18-dev lld-18 \
-            libx11-dev libdbus-1-dev libssl-dev \
+            libx11-dev libxft-dev libdbus-1-dev libssl-dev \
             dpkg-dev git curl tar
 
       - name: Install Vern compiler from seed

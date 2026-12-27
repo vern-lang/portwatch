@@ -2,7 +2,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-version="0.1.2"
+version="0.1.3"
 arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 pkg="portwatch_${version}_${arch}"
 dist="$here/dist"
@@ -44,7 +44,7 @@ Section: utils
 Priority: optional
 Architecture: ${arch}
 Maintainer: Brandon <brandon@localhost>
-Depends: libx11-6, libdbus-1-3, iproute2
+Depends: libx11-6, libxft2, libdbus-1-3, iproute2
 Description: Open port manager with system tray icon
  Lightweight desktop application built with Pulse/Vern to list open TCP/UDP
  ports, filter by port/process/PID, and terminate (SIGTERM / SIGKILL) owning
