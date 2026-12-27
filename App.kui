@@ -102,7 +102,7 @@
     <box dir="row" width="fill" height="30" padx="20" gap="12" align="center" bg="#0A0E14">
       <label font="small" :fg="if (statusErr) { 0xFF7B72 } else { 0x8B949E }">{{ status }}</label>
       <spacer />
-      <label font="small" fg="#484F58">v0.1.6</label>
+      <label font="small" fg="#484F58">v0.1.7</label>
       <label font="small" fg="#484F58">Auto-refresh: 3 s</label>
       <label font="small" bold fg="#2DD4BF">{{ ram }}</label>
     </box>
@@ -216,8 +216,12 @@ pub fun mut pollTray(): Unit {
     var i = 0
     while (i < events.size()) {
         val ev = events.get(i)
-        if (ev.kind == "menu") {
-            if (ev.id == 1) {
+        if (ev.kind == "activate") {
+            showMainWindow()
+        } else if (ev.kind == "menu") {
+            if (ev.id == 3) {
+                showMainWindow()
+            } else if (ev.id == 1) {
                 refresh()
             } else if (ev.id == 2) {
                 stopTrayAndExit()

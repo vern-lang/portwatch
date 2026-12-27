@@ -3,6 +3,7 @@ import io.fs
 import pulse.loop.*
 import pulse.os.tray.*
 import pulse.os.tray_common.*
+import pulse.backend.native.native_window.*
 
 pub struct PortEntry {
     pub val proto: String
@@ -89,6 +90,7 @@ pub fun buildTrayModel(portCount: Int): TrayModel {
         tooltip = tip,
         status = "Active",
         menu = listOf(
+            trayItem(3, "Open PortWatch"),
             trayItem(1, "Refresh"),
             traySeparator(),
             trayItem(2, "Quit")
@@ -98,9 +100,16 @@ pub fun buildTrayModel(portCount: Int): TrayModel {
 
 pub fun startTray(portCount: Int): String {
     when (showTray(buildTrayModel(portCount))) {
-        ok _ -> return ""
+        ok _ -> {
+            setHideOnClose(true)
+            return ""
+        }
         error e -> return "Tray icon unavailable: $e"
     }
+}
+
+pub fun showMainWindow(): Unit {
+    requestShowWindow()
 }
 
 pub fun refreshTrayTooltip(portCount: Int): Unit {
