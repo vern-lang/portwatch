@@ -43,7 +43,7 @@ Version: ${version}
 Section: utils
 Priority: optional
 Architecture: ${arch}
-Maintainer: Brandon <brandon@localhost>
+Maintainer: vernlang
 Depends: libx11-6, libxft2, libdbus-1-3, iproute2
 Description: Open port manager with system tray icon
  Lightweight desktop application built with Pulse/Vern to list open TCP/UDP
