@@ -1,0 +1,9 @@
+import pulse.backend.native
+import pulse.backend.run_error.*
+import App
+
+fun main(): Unit ! RunError {
+    var app = App.App {}
+    app.kui__s.initApp()
+    native.run(app, "PortWatch", 860, 560, true, true, "portwatch")?
+}

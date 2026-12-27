@@ -1,0 +1,485 @@
+// PortWatch Extreme — pure X11 (zero SDL2, zero FreeType, zero HarfBuzz, zero fontconfig,
+// zero D-Bus, zero glib, zero SHM framebuffer, 1 thread).
+// Rendu serveur X11 (`XFillRectangle` + `XDrawString`), icone XEMBED (`_NET_SYSTEM_TRAY_S0`),
+// redimensionnement dynamique 100% largeur/hauteur, scale HiDPI auto, `/proc/net/*` et `kill()`.
+
+import x11_ffi.*
+import ports_proc.*
+
+const val EXPOSURE_MASK: Long = 32768L           // ExposureMask = 1 << 15
+const val BUTTON_PRESS_MASK: Long = 4L           // ButtonPressMask = 1 << 2
+const val STRUCTURE_NOTIFY_MASK: Long = 131072L  // StructureNotifyMask = 1 << 17
+
+const val EV_BUTTON_PRESS: Int = 4
+const val EV_EXPOSE: Int = 12
+const val EV_CONFIGURE_NOTIFY: Int = 22
+const val EV_CLIENT_MESSAGE: Int = 33
+
+@layout
+struct XEventBuf {
+    var evType: Int
+    var pad0: Int
+    var serial: ULong
+    var sendEvent: Int
+    var pad1: Int
+    var display: Address
+    var window: ULong
+    var w0: ULong
+    var w1: ULong
+    var w2: ULong
+    var w3: ULong
+    var w4: ULong
+    var w5: ULong
+    var w6: ULong
+    var w7: ULong
+    var w8: ULong
+    var w9: ULong
+    var w10: ULong
+    var w11: ULong
+    var w12: ULong
+    var w13: ULong
+    var w14: ULong
+    var w15: ULong
+    var w16: ULong
+}
+
+@layout
+struct XButtonEvent {
+    var evType: Int
+    var pad0: Int
+    var serial: ULong
+    var sendEvent: Int
+    var pad1: Int
+    var display: Address
+    var window: ULong
+    var root: ULong
+    var subwindow: ULong
+    var time: ULong
+    var x: Int
+    var y: Int
+    var xRoot: Int
+    var yRoot: Int
+    var state: UInt
+    var button: UInt
+    var sameScreen: Int
+}
+
+@layout
+struct XConfigureEvent {
+    var evType: Int
+    var pad0: Int
+    var serial: ULong
+    var sendEvent: Int
+    var pad1: Int
+    var display: Address
+    var event: ULong
+    var window: ULong
+    var x: Int
+    var y: Int
+    var width: Int
+    var height: Int
+}
+
+@layout
+struct PollFd {
+    var fd: Int
+    var events: Short
+    var revents: Short
+}
+
+@layout
+struct XFontStructHead {
+    var extData: Address
+    var fid: ULong
+}
+
+fun sx(v: Int, sc: Double): Int = ((v as Double) * sc) as Int
+
+unsafe fun detectScale(dpy: Address, screen: Int): Double {
+    val raw = getenv("PULSE_SCALE").orElse("").trim()
+    if (!raw.isEmpty()) {
+        val s = raw.toDouble().orElse(0.0)
+        if (s > 0.0) { return s }
+    }
+    val gdk = getenv("GDK_SCALE").orElse("").trim()
+    if (!gdk.isEmpty()) {
+        val s = gdk.toDouble().orElse(0.0)
+        if (s > 0.0) { return s }
+    }
+    val px = XDisplayWidth(dpy, screen)
+    val mm = XDisplayWidthMM(dpy, screen)
+    if (px > 0 && mm > 0) {
+        val dpi = (px as Double) * 25.4 / (mm as Double)
+        if (dpi >= 168.0) { return 2.0 }
+        if (dpi >= 132.0) { return 1.5 }
+    }
+    return 1.0
+}
+
+unsafe fun fillRect(dpy: Address, win: ULong, gc: Address, color: ULong, x: Int, y: Int, w: Int, h: Int): Unit {
+    if (w <= 0 || h <= 0) { return }
+    XSetForeground(dpy, gc, color)
+    XFillRectangle(dpy, win, gc, x, y, w as UInt, h as UInt)
+}
+
+unsafe fun drawText(dpy: Address, win: ULong, gc: Address, color: ULong, x: Int, y: Int, text: String): Unit {
+    XSetForeground(dpy, gc, color)
+    XDrawString(dpy, win, gc, x, y, text, text.size())
+}
+
+fun inRect(mx: Int, my: Int, x: Int, y: Int, w: Int, h: Int): Bool =
+    mx >= x && mx < x + w && my >= y && my < y + h
+
+unsafe fun drawTab(dpy: Address, win: ULong, gc: Address, x: Int, y: Int, w: Int, h: Int, label: String, active: Bool, activeBg: ULong, sc: Double): Unit {
+    val bg = if (active) { activeBg } else { 0x232B38uL }
+    val fg = if (active) { 0x0F131AuL } else { 0xCBD5E1uL }
+    fillRect(dpy, win, gc, bg, x, y, w, h)
+    drawText(dpy, win, gc, fg, x + sx(10, sc), y + sx(16, sc), label)
+}
+
+unsafe fun render(
+    dpy: Address,
+    win: ULong,
+    gc: Address,
+    winW: Int,
+    winH: Int,
+    sc: Double,
+    shown: List<PortEntry>,
+    totalCount: Int,
+    proto: String,
+    onlyKillable: Bool,
+    scroll: Int,
+    status: String,
+    ram: String
+): Unit {
+    val headerH = sx(44, sc)
+    val filterH = sx(36, sc)
+    val colH = sx(26, sc)
+    val rowH = sx(28, sc)
+    val footerH = sx(26, sc)
+    val pad = sx(14, sc)
+    val baseY = sx(18, sc)
+
+    // Fond global
+    fillRect(dpy, win, gc, 0x141820uL, 0, 0, winW, winH)
+
+    // En-tete
+    fillRect(dpy, win, gc, 0x1B212CuL, 0, 0, winW, headerH)
+    drawText(dpy, win, gc, 0xE6ECF5uL, pad, sx(27, sc), "PortWatch Extreme")
+    fillRect(dpy, win, gc, 0x1F3A3DuL, sx(175, sc), sx(10, sc), sx(96, sc), sx(24, sc))
+    drawText(dpy, win, gc, 0x2DD4BFuL, sx(185, sc), sx(26, sc), "${shown.size()} / ${totalCount}")
+    val refW = sx(100, sc)
+    val refX = winW - refW - pad
+    fillRect(dpy, win, gc, 0x2A3446uL, refX, sx(10, sc), refW, sx(24, sc))
+    drawText(dpy, win, gc, 0xE2E8F0uL, refX + sx(12, sc), sx(26, sc), "Rafraichir")
+
+    // Barre filtres
+    fillRect(dpy, win, gc, 0x171C26uL, 0, headerH, winW, filterH)
+    val fy = headerH + sx(6, sc)
+    val tabH = sx(24, sc)
+    drawTab(dpy, win, gc, pad, fy, sx(58, sc), tabH, "Tous", proto == "ALL", 0x2DD4BFuL, sc)
+    drawTab(dpy, win, gc, pad + sx(64, sc), fy, sx(52, sc), tabH, "TCP", proto == "TCP", 0x38BDF8uL, sc)
+    drawTab(dpy, win, gc, pad + sx(122, sc), fy, sx(52, sc), tabH, "UDP", proto == "UDP", 0xFBBF24uL, sc)
+    drawTab(dpy, win, gc, pad + sx(186, sc), fy, sx(90, sc), tabH, "Avec PID", onlyKillable, 0x38BDF8uL, sc)
+    if (winW > sx(560, sc)) {
+        drawText(dpy, win, gc, 0x64748BuL, winW - sx(250, sc), fy + sx(16, sc), "Molette: defiler | Fermer: tray")
+    }
+
+    // Colonnes dynamiques (s'etirent avec la largeur de la fenetre)
+    val cProto = pad
+    val cPort = cProto + sx(64, sc)
+    val cAddr = cPort + sx(74, sc)
+    val cPid = cAddr + ((winW - sx(460, sc)) / 2).max(sx(150, sc))
+    val cProc = cPid + sx(76, sc)
+    val actW = sx(124, sc)
+    val cAct = winW - actW - pad
+
+    val cy = headerH + filterH
+    fillRect(dpy, win, gc, 0x1E2532uL, 0, cy, winW, colH)
+    drawText(dpy, win, gc, 0x7D8CA3uL, cProto, cy + baseY, "PROTO")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cPort, cy + baseY, "PORT")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cAddr, cy + baseY, "ADRESSE")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cPid, cy + baseY, "PID")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cProc, cy + baseY, "PROCESSUS")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cAct, cy + baseY, "ACTION")
+
+    // Lignes visibles
+    val listTop = cy + colH
+    val listH = (winH - listTop - footerH).max(0)
+    val maxVisible = listH / rowH
+    val killW = sx(52, sc)
+    val forceW = sx(60, sc)
+    val btnH = sx(20, sc)
+    val btnOffY = (rowH - btnH) / 2
+    if (shown.isEmpty()) {
+        drawText(dpy, win, gc, 0x64748BuL, winW / 2 - sx(70, sc), listTop + sx(40, sc), "Aucun port ouvert.")
+    } else {
+        var row = 0
+        while (row < maxVisible) {
+            val idx = scroll + row
+            if (idx >= shown.size()) {
+                break
+            }
+            val e = shown.get(idx)
+            val ry = listTop + row * rowH
+            val rowBg = if (row % 2 == 0) { 0x141820uL } else { 0x181D27uL }
+            fillRect(dpy, win, gc, rowBg, 0, ry, winW, rowH)
+
+            val ty = ry + rowH / 2 + sx(5, sc)
+            val pCol = if (e.proto == "TCP") { 0x38BDF8uL } else { 0xFBBF24uL }
+            drawText(dpy, win, gc, pCol, cProto, ty, e.proto)
+            drawText(dpy, win, gc, 0xE6ECF5uL, cPort, ty, e.portText)
+            drawText(dpy, win, gc, 0x94A3B8uL, cAddr, ty, e.addr)
+            val pidStr = if (e.pid > 0) { "${e.pid}" } else { "-" }
+            drawText(dpy, win, gc, 0xCBD5E1uL, cPid, ty, pidStr)
+            val procStr = if (e.process.isEmpty()) { "(root / systeme)" } else { copy e.process }
+            val procCol = if (e.process.isEmpty()) { 0x475569uL } else { 0xE2E8F0uL }
+            drawText(dpy, win, gc, procCol, cProc, ty, procStr)
+
+            if (e.pid > 0) {
+                fillRect(dpy, win, gc, 0x3B1F24uL, cAct, ry + btnOffY, killW, btnH)
+                drawText(dpy, win, gc, 0xFB7185uL, cAct + sx(10, sc), ty, "Kill")
+                val fx = cAct + killW + sx(8, sc)
+                fillRect(dpy, win, gc, 0x4A1D1FuL, fx, ry + btnOffY, forceW, btnH)
+                drawText(dpy, win, gc, 0xFCA5A5uL, fx + sx(10, sc), ty, "Force")
+            } else {
+                drawText(dpy, win, gc, 0x475569uL, cAct, ty, "protege")
+            }
+            row += 1
+        }
+    }
+
+    // Barre d'etat
+    val fy2 = winH - footerH
+    fillRect(dpy, win, gc, 0x10141BuL, 0, fy2, winW, footerH)
+    drawText(dpy, win, gc, 0x94A3B8uL, pad, fy2 + baseY, status)
+    drawText(dpy, win, gc, 0x2DD4BFuL, winW - sx(250, sc), fy2 + baseY, ram)
+
+    XFlush(dpy)
+}
+
+unsafe fun renderTray(dpy: Address, trayWin: ULong, gc: Address): Unit {
+    fillRect(dpy, trayWin, gc, 0x1B212CuL, 0, 0, 22, 22)
+    fillRect(dpy, trayWin, gc, 0x2DD4BFuL, 4, 4, 14, 14)
+    fillRect(dpy, trayWin, gc, 0x141820uL, 7, 7, 8, 8)
+    fillRect(dpy, trayWin, gc, 0x38BDF8uL, 9, 9, 4, 4)
+    XFlush(dpy)
+}
+
+unsafe fun requestTrayDock(dpy: Address, trayWin: ULong, screen: Int): Bool {
+    val selAtom = XInternAtom(dpy, "_NET_SYSTEM_TRAY_S${screen}", 0)
+    val owner = XGetSelectionOwner(dpy, selAtom)
+    if (owner == 0uL) {
+        return false
+    }
+    val opcode = XInternAtom(dpy, "_NET_SYSTEM_TRAY_OPCODE", 0)
+    val evPtr = Memory.stackAlloc<XEventBuf>()
+    val ev = evPtr.asPtr<XEventBuf>()
+    ev.evType = EV_CLIENT_MESSAGE
+    ev.serial = 0uL
+    ev.sendEvent = 1
+    ev.display = dpy
+    ev.window = owner
+    ev.w0 = opcode
+    ev.w1 = 32uL
+    ev.w2 = 0uL
+    ev.w3 = 0uL
+    ev.w4 = trayWin
+    ev.w5 = 0uL
+    ev.w6 = 0uL
+    XSendEvent(dpy, owner, 0, 0L, evPtr)
+    XFlush(dpy)
+    return true
+}
+
+fun main(): Unit {
+    unsafe {
+        val dpy = XOpenDisplay(Memory.nullAddress())
+        if (dpy.isNull()) {
+            println("Erreur : impossible d'ouvrir DISPLAY X11")
+            exit(1)
+        }
+        val screen = XDefaultScreen(dpy)
+        val root = XRootWindow(dpy, screen)
+        val gc = XDefaultGC(dpy, screen)
+        val sc = detectScale(dpy, screen)
+
+        val fontName = if (sc >= 1.75) { "10x20" } else if (sc >= 1.25) { "9x15" } else { "8x13" }
+        var fontPtr = XLoadQueryFont(dpy, fontName)
+        if (fontPtr.isNull()) {
+            fontPtr = XLoadQueryFont(dpy, "6x13")
+        }
+        if (!fontPtr.isNull()) {
+            XSetFont(dpy, gc, fontPtr.asPtr<XFontStructHead>().fid)
+        }
+
+        var winW = sx(780, sc)
+        var winH = sx(500, sc)
+        val win = XCreateSimpleWindow(dpy, root, 100, 100, winW as UInt, winH as UInt, 0u, 0x141820uL, 0x141820uL)
+        XStoreName(dpy, win, "PortWatch Extreme")
+        XSelectInput(dpy, win, EXPOSURE_MASK or BUTTON_PRESS_MASK or STRUCTURE_NOTIFY_MASK)
+
+        val wmDelete = XInternAtom(dpy, "WM_DELETE_WINDOW", 0)
+        val protoBuf = Memory.stackAlloc<ULong>()
+        protoBuf.asPtr<ULong>().write(own wmDelete)
+        XSetWMProtocols(dpy, win, protoBuf, 1)
+
+        val trayWin = XCreateSimpleWindow(dpy, root, 0, 0, 22u, 22u, 0u, 0x1B212CuL, 0x1B212CuL)
+        XSelectInput(dpy, trayWin, EXPOSURE_MASK or BUTTON_PRESS_MASK)
+        val hasTray = requestTrayDock(dpy, trayWin, screen)
+
+        var visible = true
+        XMapWindow(dpy, win)
+        XFlush(dpy)
+
+        var proto = "ALL"
+        var onlyKillable = false
+        var scroll = 0
+        var entries = listOpenPorts()
+        var shown = filterPorts(entries, proto, onlyKillable)
+        var status = "${entries.size()} port(s) ouvert(s) (mode /proc/net)"
+        var ram = ramLabel()
+
+        render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+        if (hasTray) {
+            renderTray(dpy, trayWin, gc)
+        }
+
+        val xfd = XConnectionNumber(dpy)
+        val pfdPtr = Memory.stackAlloc<PollFd>()
+        val evPtr = Memory.stackAlloc<XEventBuf>()
+
+        while (true) {
+            val headerH = sx(44, sc)
+            val filterH = sx(36, sc)
+            val colH = sx(26, sc)
+            val rowH = sx(28, sc)
+            val footerH = sx(26, sc)
+            val pad = sx(14, sc)
+            val listTop = headerH + filterH + colH
+            val maxVisible = ((winH - listTop - footerH) / rowH).max(1)
+            val actW = sx(124, sc)
+            val cAct = winW - actW - pad
+            val killW = sx(52, sc)
+            val forceW = sx(60, sc)
+            val btnH = sx(20, sc)
+            val btnOffY = (rowH - btnH) / 2
+            val refW = sx(100, sc)
+            val refX = winW - refW - pad
+
+            while (XPending(dpy) > 0) {
+                XNextEvent(dpy, evPtr)
+                val ev = evPtr.asPtr<XEventBuf>()
+                if (ev.evType == EV_EXPOSE) {
+                    if (ev.window == win && visible) {
+                        render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+                    } else if (ev.window == trayWin) {
+                        renderTray(dpy, trayWin, gc)
+                    }
+                } else if (ev.evType == EV_CONFIGURE_NOTIFY && ev.window == win) {
+                    val ce = evPtr.asPtr<XConfigureEvent>()
+                    if (ce.width > 0 && ce.height > 0 && (ce.width != winW || ce.height != winH)) {
+                        winW = ce.width
+                        winH = ce.height
+                        if (visible) {
+                            render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+                        }
+                    }
+                } else if (ev.evType == EV_CLIENT_MESSAGE && ev.window == win) {
+                    if (hasTray) {
+                        visible = false
+                        XUnmapWindow(dpy, win)
+                        XFlush(dpy)
+                    } else {
+                        XDestroyWindow(dpy, win)
+                        XCloseDisplay(dpy)
+                        exit(0)
+                    }
+                } else if (ev.evType == EV_BUTTON_PRESS) {
+                    if (ev.window == trayWin) {
+                        val bev = evPtr.asPtr<XButtonEvent>()
+                        if (bev.button == 3u) {
+                            XDestroyWindow(dpy, trayWin)
+                            XDestroyWindow(dpy, win)
+                            XCloseDisplay(dpy)
+                            exit(0)
+                        }
+                        visible = !visible
+                        if (visible) {
+                            entries = listOpenPorts()
+                            shown = filterPorts(entries, proto, onlyKillable)
+                            ram = ramLabel()
+                            XMapWindow(dpy, win)
+                            render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+                        } else {
+                            XUnmapWindow(dpy, win)
+                        }
+                        XFlush(dpy)
+                    } else if (ev.window == win) {
+                        val bev = evPtr.asPtr<XButtonEvent>()
+                        val mx = bev.x
+                        val my = bev.y
+                        val btn = bev.button
+                        if (btn == 4u) {
+                            if (scroll > 0) { scroll -= 1 }
+                            render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+                        } else if (btn == 5u) {
+                            if (scroll + maxVisible < shown.size()) { scroll += 1 }
+                            render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+                        } else if (btn == 1u) {
+                            val fy = headerH + sx(6, sc)
+                            val tabH = sx(24, sc)
+                            if (inRect(mx, my, refX, sx(10, sc), refW, sx(24, sc))) {
+                                entries = listOpenPorts()
+                                shown = filterPorts(entries, proto, onlyKillable)
+                                status = "${entries.size()} port(s) ouvert(s)"
+                            } else if (inRect(mx, my, pad, fy, sx(58, sc), tabH)) {
+                                proto = "ALL"; scroll = 0
+                                shown = filterPorts(entries, proto, onlyKillable)
+                            } else if (inRect(mx, my, pad + sx(64, sc), fy, sx(52, sc), tabH)) {
+                                proto = "TCP"; scroll = 0
+                                shown = filterPorts(entries, proto, onlyKillable)
+                            } else if (inRect(mx, my, pad + sx(122, sc), fy, sx(52, sc), tabH)) {
+                                proto = "UDP"; scroll = 0
+                                shown = filterPorts(entries, proto, onlyKillable)
+                            } else if (inRect(mx, my, pad + sx(186, sc), fy, sx(90, sc), tabH)) {
+                                onlyKillable = !onlyKillable; scroll = 0
+                                shown = filterPorts(entries, proto, onlyKillable)
+                            } else if (my >= listTop && my < winH - footerH) {
+                                val row = (my - listTop) / rowH
+                                val idx = scroll + row
+                                val ry = listTop + row * rowH
+                                if (idx >= 0 && idx < shown.size()) {
+                                    val pid = shown.get(idx).pid
+                                    if (pid > 0 && inRect(mx, my, cAct, ry + btnOffY, killW, btnH)) {
+                                        status = killProcess(pid, false)
+                                        entries = listOpenPorts()
+                                        shown = filterPorts(entries, proto, onlyKillable)
+                                    } else if (pid > 0 && inRect(mx, my, cAct + killW + sx(8, sc), ry + btnOffY, forceW, btnH)) {
+                                        status = killProcess(pid, true)
+                                        entries = listOpenPorts()
+                                        shown = filterPorts(entries, proto, onlyKillable)
+                                    }
+                                }
+                            }
+                            ram = ramLabel()
+                            render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+                        }
+                    }
+                }
+            }
+            val pfd = pfdPtr.asPtr<PollFd>()
+            pfd.fd = xfd
+            pfd.events = 1 as Short
+            pfd.revents = 0 as Short
+            val ready = poll(pfdPtr, 1uL, 3000)
+            if (ready == 0 && visible) {
+                entries = listOpenPorts()
+                shown = filterPorts(entries, proto, onlyKillable)
+                status = "${entries.size()} port(s) ouvert(s)"
+                ram = ramLabel()
+                render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
+            }
+        }
+    }
+}

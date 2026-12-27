@@ -1,0 +1,354 @@
+import os.exec
+import io.fs
+import pulse.loop.*
+import pulse.os.tray.*
+import pulse.os.tray_common.*
+
+pub struct PortEntry {
+    pub val proto: String
+    pub val addr: String
+    pub val port: Int
+    pub val portText: String
+    pub val pid: Int
+    pub val process: String
+    pub val key: String
+}
+
+lazy val ICON_PATH: String = if (fs.exists("/usr/share/icons/hicolor/64x64/apps/portwatch.png")) {
+    "/usr/share/icons/hicolor/64x64/apps/portwatch.png"
+} else {
+    "network-server"
+}
+
+pub fun trayIconPath(): String = copy ICON_PATH
+
+pub struct PortsSnapshot {
+    pub var version: Long = 0L
+    pub var entries: List<PortEntry> = mutableListOf<PortEntry>()
+    pub var error: String = ""
+}
+
+lazy val PORTS_STATE: Shared<Mutex<PortsSnapshot>> = Shared(own Mutex(own PortsSnapshot {}))
+lazy val REFRESH_TRIG: Channel<Int> = Channel<Int>(capacity = 1)
+lazy val WORKER_STARTED: Atomic<Int> = Atomic(0)
+lazy val LAST_TRAY_COUNT: Atomic<Int> = Atomic(-1)
+
+fun refreshWorker(): Unit {
+    while (true) {
+        when (listOpenPorts()) {
+            ok list -> {
+                PORTS_STATE.value().lock { st ->
+                    st.entries = copy list
+                    st.error = ""
+                    st.version += 1L
+                }
+            }
+            error e -> {
+                val msg = "$e"
+                PORTS_STATE.value().lock { st ->
+                    st.error = copy msg
+                    st.version += 1L
+                }
+            }
+        }
+        wake()
+        // Attend au plus 3 s (12 x 250 ms) ou un signal manuel `requestRefresh()`.
+        var ticks = 0
+        while (ticks < 12) {
+            if (REFRESH_TRIG.tryReceive() != null) {
+                break
+            }
+            sleep(Duration.fromMillis(250L))
+            ticks += 1
+        }
+    }
+}
+
+pub fun startPortsWorker(): Unit {
+    if (WORKER_STARTED.load() == 0) {
+        WORKER_STARTED.store(1)
+        spawn { refreshWorker() }
+    }
+}
+
+pub fun requestRefresh(): Unit {
+    val _ = REFRESH_TRIG.trySend(1)
+}
+
+pub fun latestPortsVersion(): Long = PORTS_STATE.value().lock { st -> st.version }
+
+pub fun copyPortsSnapshot(): PortsSnapshot = PORTS_STATE.value().lock { st -> copy st }
+
+pub fun buildTrayModel(portCount: Int): TrayModel {
+    val suffix = if (portCount > 1) { "s" } else { "" }
+    val tip = "PortWatch — ${portCount} port${suffix} ouvert${suffix}"
+    return TrayModel {
+        id = "portwatch",
+        title = "PortWatch",
+        icon = trayIconPath(),
+        tooltip = tip,
+        status = "Active",
+        menu = listOf(
+            trayItem(1, "Rafraîchir"),
+            traySeparator(),
+            trayItem(2, "Quitter")
+        )
+    }
+}
+
+pub fun startTray(portCount: Int): String {
+    when (showTray(buildTrayModel(portCount))) {
+        ok _ -> return ""
+        error e -> return "Icône tray indisponible : $e"
+    }
+}
+
+pub fun refreshTrayTooltip(portCount: Int): Unit {
+    if (!trayShown()) {
+        return
+    }
+    if (LAST_TRAY_COUNT.load() == portCount) {
+        return
+    }
+    LAST_TRAY_COUNT.store(portCount)
+    val _ = updateTray(buildTrayModel(portCount))
+}
+
+pub fun stopTrayAndExit(): Unit {
+    hideTray()
+    exit(0)
+}
+
+// Découpe une ligne non vide de `ss -tulpnH` en champs séparés par des espaces.
+fun splitFields(line: String): List<String> {
+    var out = mutableListOf<String>()
+    var cur = ""
+    var i = 0
+    while (i < line.size()) {
+        val c = line.byteAt(i)
+        if (c == 32u8 || c == 9u8) {
+            if (!cur.isEmpty()) {
+                out.add(cur)
+                cur = ""
+            }
+        } else {
+            cur = cur + line.substring(i, i + 1)
+        }
+        i += 1
+    }
+    if (!cur.isEmpty()) {
+        out.add(cur)
+    }
+    return out
+}
+
+// Extrait `(adresse, port)` depuis un champ Local Address:Port comme `127.0.0.1:3000`
+// ou `[::]:5353` ou `*:8080`.
+fun splitHostPort(hp: String): List<String> {
+    var i = hp.size() - 1
+    while (i >= 0) {
+        if (hp.byteAt(i) == 58u8) {
+            val host = hp.substring(0, i)
+            val port = hp.substring(i + 1, hp.size())
+            return listOf(host, port)
+        }
+        i -= 1
+    }
+    return listOf(copy hp, "")
+}
+
+// Extrait le premier PID trouvé dans `users:(("chrome",pid=5152,fd=387))`.
+fun extractPid(info: String): Int {
+    val needle = "pid="
+    val idx = info.indexOf(needle)
+    if (idx < 0) {
+        return -1
+    }
+    var i = idx + needle.size()
+    var num = ""
+    while (i < info.size()) {
+        val b = info.byteAt(i)
+        if (b >= 48u8 && b <= 57u8) {
+            num = num + info.substring(i, i + 1)
+            i += 1
+        } else {
+            break
+        }
+    }
+    return num.toInt().orElse(-1)
+}
+
+// Extrait le premier nom de processus trouvé dans `users:(("chrome",pid=5152,fd=387))`.
+fun extractProcess(info: String): String {
+    val marker = "((\""
+    val idx = info.indexOf(marker)
+    if (idx < 0) {
+        return ""
+    }
+    val start = idx + marker.size()
+    var i = start
+    while (i < info.size()) {
+        if (info.byteAt(i) == 34u8) {
+            return info.substring(start, i)
+        }
+        i += 1
+    }
+    return ""
+}
+
+pub fun parseSsLine(line: String): PortEntry? {
+    val trimmed = line.trim()
+    if (trimmed.isEmpty()) {
+        return null
+    }
+    val cols = splitFields(trimmed)
+    if (cols.size() < 5) {
+        return null
+    }
+    val proto = cols.get(0).toUpper()
+    if (proto != "TCP" && proto != "UDP") {
+        return null
+    }
+    val hp = splitHostPort(cols.get(4))
+    val addr = copy hp.get(0)
+    val portText = copy hp.get(1)
+    val port = portText.toInt().orElse(-1)
+    if (port < 0) {
+        return null
+    }
+    var pid = -1
+    var proc = ""
+    var k = 6
+    while (k < cols.size()) {
+        val tok = cols.get(k)
+        if (tok.startsWith("users:")) {
+            pid = extractPid(tok)
+            proc = extractProcess(tok)
+            break
+        }
+        k += 1
+    }
+    val key = "${proto}|${addr}|${portText}|${pid}"
+    return PortEntry {
+        proto = proto,
+        addr = addr,
+        port = port,
+        portText = portText,
+        pid = pid,
+        process = proc,
+        key = key
+    }
+}
+
+// Trie les entrées par numéro de port croissant puis par protocole.
+fun sortEntries(mut items: List<PortEntry>): List<PortEntry> {
+    var i = 1
+    while (i < items.size()) {
+        var j = i
+        while (j > 0) {
+            val aPort = items.get(j - 1).port
+            val bPort = items.get(j).port
+            val swap = aPort > bPort || (aPort == bPort && items.get(j - 1).proto > items.get(j).proto)
+            if (!swap) {
+                break
+            }
+            items.swap(j - 1, j)
+            j -= 1
+        }
+        i += 1
+    }
+    return items
+}
+
+// Liste les ports ouverts (TCP/UDP en écoute) via `ss -tulpnH`.
+pub fun listOpenPorts(): List<PortEntry> ! String {
+    val out = exec.run("ss", listOf("-tulpnH")).catch { err ->
+        fail "Impossible d'exécuter ss : $err"
+    }
+    if (!out.success()) {
+        val msg = out.stderrText().orElse("").trim()
+        fail if (msg.isEmpty()) { "ss a échoué (code ${out.code})" } else { msg }
+    }
+    val text = out.stdoutText().catch { err ->
+        fail "Sortie ss invalide (UTF-8) : $err"
+    }
+    var result = mutableListOf<PortEntry>()
+    var seen = mutableSetOf<String>()
+    val lines = text.split("\n")
+    var i = 0
+    while (i < lines.size()) {
+        val entry = parseSsLine(lines.get(i))
+        if (entry != null && !seen.contains(entry.key)) {
+            seen.add(copy entry.key)
+            result.add(own entry)
+        }
+        i += 1
+    }
+    return sortEntries(result)
+}
+
+pub fun filterPorts(all: List<PortEntry>, protoFilter: String, query: String, onlyKillable: Bool): List<PortEntry> {
+    val q = query.trim().toLower()
+    var out = mutableListOf<PortEntry>()
+    var i = 0
+    while (i < all.size()) {
+        val e = all.get(i)
+        val protoOk = protoFilter == "ALL" || e.proto == protoFilter
+        val pidOk = !onlyKillable || e.pid > 0
+        val qOk = q.isEmpty() || e.portText.contains(q) || e.process.toLower().contains(q) || e.addr.toLower().contains(q) || (e.pid > 0 && "${e.pid}".contains(q))
+        if (protoOk && pidOk && qOk) {
+            out.add(copy e)
+        }
+        i += 1
+    }
+    return out
+}
+
+pub fun killPid(pid: Int, force: Bool): Unit ! String {
+    if (pid <= 0) {
+        fail "PID inconnu (droits insuffisants pour identifier ce processus)"
+    }
+    val sig = if (force) { "-KILL" } else { "-TERM" }
+    val out = exec.run("kill", listOf(sig, "${pid}")).catch { err ->
+        fail "Impossible d'exécuter kill : $err"
+    }
+    if (!out.success()) {
+        val msg = out.stderrText().orElse("").trim()
+        fail if (msg.isEmpty()) { "Échec de kill ${sig} ${pid} (code ${out.code})" } else { msg }
+    }
+}
+
+fun extractStatusKb(text: String, prefix: String): Long {
+    val lines = text.split("\n")
+    var i = 0
+    while (i < lines.size()) {
+        val line = lines.get(i)
+        if (line.startsWith(prefix)) {
+            val cols = splitFields(line)
+            if (cols.size() >= 2) {
+                return cols.get(1).toLong().orElse(-1L)
+            }
+        }
+        i += 1
+    }
+    return -1L
+}
+
+fun formatKb(kb: Long): String {
+    if (kb < 0L) {
+        return "?"
+    }
+    val tenths = (kb * 10L + 512L) / 1024L
+    return "${tenths / 10L},${tenths % 10L} Mo"
+}
+
+// Mémoire résidente privée + RSS de PortWatch.
+pub fun ramLabel(): String {
+    val text = File.readText("/proc/self/status").orElse("")
+    if (text.isEmpty()) {
+        return "RAM ?"
+    }
+    val anon = extractStatusKb(text, "RssAnon:")
+    val rss = extractStatusKb(text, "VmRSS:")
+    return "RAM ${formatKb(anon)} (RSS ${formatKb(rss)})"
+}

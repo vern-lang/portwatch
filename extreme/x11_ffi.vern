@@ -1,0 +1,100 @@
+// Liaisons minimales libX11 + libc pour PortWatch Extreme.
+// Zéro SDL2, zéro FreeType, zéro HarfBuzz, zéro fontconfig, zéro D-Bus, zéro glib.
+
+@extern(lib = "X11")
+pub fun XOpenDisplay(name: Address): Address
+
+@extern(lib = "X11")
+pub fun XCloseDisplay(dpy: Address): Int
+
+@extern(lib = "X11")
+pub fun XDefaultScreen(dpy: Address): Int
+
+@extern(lib = "X11")
+pub fun XRootWindow(dpy: Address, screen: Int): ULong
+
+@extern(lib = "X11")
+pub fun XDefaultGC(dpy: Address, screen: Int): Address
+
+@extern(lib = "X11")
+pub fun XCreateSimpleWindow(
+    dpy: Address,
+    parent: ULong,
+    x: Int,
+    y: Int,
+    width: UInt,
+    height: UInt,
+    borderWidth: UInt,
+    border: ULong,
+    background: ULong
+): ULong
+
+@extern(lib = "X11")
+pub fun XStoreName(dpy: Address, win: ULong, name: String): Int
+
+@extern(lib = "X11")
+pub fun XSelectInput(dpy: Address, win: ULong, eventMask: Long): Int
+
+@extern(lib = "X11")
+pub fun XMapWindow(dpy: Address, win: ULong): Int
+
+@extern(lib = "X11")
+pub fun XUnmapWindow(dpy: Address, win: ULong): Int
+
+@extern(lib = "X11")
+pub fun XDestroyWindow(dpy: Address, win: ULong): Int
+
+@extern(lib = "X11")
+pub fun XFlush(dpy: Address): Int
+
+@extern(lib = "X11")
+pub fun XPending(dpy: Address): Int
+
+@extern(lib = "X11")
+pub fun XNextEvent(dpy: Address, ev: Address): Int
+
+@extern(lib = "X11")
+pub fun XConnectionNumber(dpy: Address): Int
+
+@extern(lib = "X11")
+pub fun XInternAtom(dpy: Address, name: String, onlyIfExists: Int): ULong
+
+@extern(lib = "X11")
+pub fun XSetWMProtocols(dpy: Address, win: ULong, protocols: Address, count: Int): Int
+
+@extern(lib = "X11")
+pub fun XGetSelectionOwner(dpy: Address, selection: ULong): ULong
+
+@extern(lib = "X11")
+pub fun XSendEvent(dpy: Address, win: ULong, propagate: Int, eventMask: Long, ev: Address): Int
+
+@extern(lib = "X11")
+pub fun XSetForeground(dpy: Address, gc: Address, fg: ULong): Int
+
+@extern(lib = "X11")
+pub fun XFillRectangle(dpy: Address, win: ULong, gc: Address, x: Int, y: Int, w: UInt, h: UInt): Int
+
+@extern(lib = "X11")
+pub fun XDrawString(dpy: Address, win: ULong, gc: Address, x: Int, y: Int, text: String, len: Int): Int
+
+@extern(lib = "X11")
+pub fun XLoadQueryFont(dpy: Address, name: String): Address
+
+@extern(lib = "X11")
+pub fun XSetFont(dpy: Address, gc: Address, fontId: ULong): Int
+
+@extern(lib = "X11")
+pub fun XDisplayWidth(dpy: Address, screen: Int): Int
+
+@extern(lib = "X11")
+pub fun XDisplayWidthMM(dpy: Address, screen: Int): Int
+
+// libc: kill + poll (0 fork/exec, 0 busy-wait).
+@extern(lib = "c")
+pub fun kill(pid: Int, sig: Int): Int
+
+@extern(lib = "c")
+pub fun poll(fds: Address, nfds: ULong, timeoutMs: Int): Int
+
+@extern(lib = "c")
+pub fun readlink(path: String, buf: Address, bufsiz: ULong): Long

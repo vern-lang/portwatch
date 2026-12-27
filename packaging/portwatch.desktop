@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=PortWatch
+Comment=Liste les ports ouverts et permet de tuer les processus associés
+Exec=/usr/bin/portwatch
+Icon=portwatch
+Terminal=false
+Type=Application
+Categories=System;Utility;Network;
+StartupWMClass=portwatch

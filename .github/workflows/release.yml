@@ -1,0 +1,55 @@
+name: Release .deb
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout portwatch
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 llvm-18 llvm-18-dev lld-18 \
+            ocaml-nox ocaml-dune \
+            libx11-dev libdbus-1-dev libssl-dev \
+            dpkg-dev git curl tar
+
+      - name: Install Vern compiler
+        run: |
+          git clone --depth 1 https://github.com/vern-lang/vern.git /tmp/vern
+          bash /tmp/vern/install.sh --compiler-only --prefix "$HOME/.local"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Checkout Pulse
+        run: |
+          git clone --depth 1 https://github.com/vern-lang/pulse.git /tmp/pulse
+
+      - name: Build .deb package
+        run: |
+          PULSE_DIR=/tmp/pulse ./packaging/build-deb.sh
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: portwatch-deb
+          path: dist/*.deb
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.deb \
+            --title "PortWatch ${GITHUB_REF_NAME}" \
+            --generate-notes

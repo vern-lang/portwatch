@@ -1,0 +1,210 @@
+<template>
+  <column width="fill" height="fill" bg="#141820">
+    <!-- En-tête -->
+    <box dir="row" width="fill" height="52" padx="16" gap="12" align="center" bg="#1B212C">
+      <label font="large" bold fg="#E6ECF5">PortWatch</label>
+      <box padx="8" pady="3" radius="10" bg="#1F3A3D">
+        <label font="small" bold fg="#2DD4BF">{{ countBadge() }}</label>
+      </box>
+      <spacer />
+      <label v-if="!trayNote.isEmpty()" font="small" fg="#94A3B8">{{ trayNote }}</label>
+      <button @click="refresh()">Rafraîchir</button>
+    </box>
+
+    <!-- Barre de filtrage -->
+    <box dir="row" width="fill" height="48" padx="16" gap="10" align="center" bg="#171C26">
+      <field width="fill" padx="10" pady="6" radius="6" bg="#0F131A"
+             placeholder="Filtrer par port, processus, adresse ou PID…"
+             :value="query" @input="setQuery(event.text)" />
+      <box dir="row" gap="4" align="center">
+        <box padx="10" pady="6" radius="5"
+             :bg='if (proto == "ALL") { 0x2DD4BF } else { 0x232B38 }'
+             @click='setProto("ALL")'>
+          <label font="small" bold :fg='if (proto == "ALL") { 0x0F131A } else { 0xCBD5E1 }'>Tous</label>
+        </box>
+        <box padx="10" pady="6" radius="5"
+             :bg='if (proto == "TCP") { 0x38BDF8 } else { 0x232B38 }'
+             @click='setProto("TCP")'>
+          <label font="small" bold :fg='if (proto == "TCP") { 0x0F131A } else { 0xCBD5E1 }'>TCP</label>
+        </box>
+        <box padx="10" pady="6" radius="5"
+             :bg='if (proto == "UDP") { 0xFBBF24 } else { 0x232B38 }'
+             @click='setProto("UDP")'>
+          <label font="small" bold :fg='if (proto == "UDP") { 0x0F131A } else { 0xCBD5E1 }'>UDP</label>
+        </box>
+      </box>
+      <box dir="row" gap="6" align="center" padx="10" pady="6" radius="5"
+           :bg="if (onlyKillable) { 0x2A3B4C } else { 0x232B38 }"
+           @click="toggleKillable()">
+        <label font="small" :fg="if (onlyKillable) { 0x38BDF8 } else { 0x94A3B8 }">Avec PID</label>
+      </box>
+    </box>
+
+    <!-- En-tête du tableau -->
+    <box dir="row" width="fill" height="30" padx="16" gap="8" align="center" bg="#1E2532">
+      <label width="56" font="small" bold fg="#7D8CA3">PROTO</label>
+      <label width="72" font="small" bold fg="#7D8CA3">PORT</label>
+      <label width="180" font="small" bold fg="#7D8CA3">ADRESSE</label>
+      <label width="72" font="small" bold fg="#7D8CA3">PID</label>
+      <label width="fill" font="small" bold fg="#7D8CA3">PROCESSUS</label>
+      <label width="132" font="small" bold fg="#7D8CA3">ACTION</label>
+    </box>
+
+    <!-- Liste des ports ouverts -->
+    <box v-if="shown.isEmpty()" width="fill" height="fill" align="center" justify="center">
+      <label fg="#64748B">Aucun port ouvert ne correspond au filtre.</label>
+    </box>
+    <box v-else width="fill" height="fill" scroll scroll-key="ports">
+      <box v-for="(p, k) in shown" virtual dir="row" width="fill" height="34" padx="16" gap="8"
+           align="center"
+           :bg="if (k % 2 == 0) { 0x141820 } else { 0x181D27 }"
+           hover-bg="#222938">
+        <box width="56">
+          <label font="small" bold :fg='if (p.proto == "TCP") { 0x38BDF8 } else { 0xFBBF24 }'>{{ p.proto }}</label>
+        </box>
+        <label width="72" font="mono" bold fg="#E6ECF5">{{ p.portText }}</label>
+        <label width="180" font="mono" fg="#94A3B8">{{ p.addr }}</label>
+        <label width="72" font="mono" fg="#CBD5E1">{{ pidLabel(p.pid) }}</label>
+        <label width="fill" :fg="if (p.process.isEmpty()) { 0x475569 } else { 0xE2E8F0 }">{{ procLabel(p.process) }}</label>
+        <box dir="row" width="132" gap="6" align="center">
+          <box v-if="p.pid > 0" padx="8" pady="4" radius="4" bg="#3B1F24" hover-bg="#5A2830"
+               @click="killRow(k, false)">
+            <label font="small" bold fg="#FB7185">Kill</label>
+          </box>
+          <box v-if="p.pid > 0" padx="8" pady="4" radius="4" bg="#4A1D1F" hover-bg="#7F1D1D"
+               @click="killRow(k, true)">
+            <label font="small" bold fg="#FCA5A5">Force</label>
+          </box>
+          <label v-else font="small" fg="#475569">protégé</label>
+        </box>
+      </box>
+    </box>
+
+    <!-- Barre d'état -->
+    <box dir="row" width="fill" height="28" padx="16" gap="12" align="center" bg="#10141B">
+      <label font="small" :fg="if (statusErr) { 0xFB7185 } else { 0x94A3B8 }">{{ status }}</label>
+      <spacer />
+      <label font="small" fg="#475569">Actualisation auto : 3 s</label>
+      <label font="small" fg="#94A3B8">{{ ram }}</label>
+    </box>
+  </column>
+</template>
+
+<script>
+import ports.*
+import pulse.os.tray.*
+
+var entries: List<PortEntry> = mutableListOf<PortEntry>()
+var shown: List<PortEntry> = mutableListOf<PortEntry>()
+var query: String = ""
+var proto: String = "ALL"
+var onlyKillable: Bool = false
+var status: String = "Prêt"
+var statusErr: Bool = false
+var trayNote: String = ""
+var ram: String = ramLabel()
+var initialized: Bool = false
+var lastVersion: Long = 0L
+var pollTimer = every(200) { this -> syncPorts() }
+var ramTimer = every(1000) { this -> ram = ramLabel() }
+var trayTimer = every(400) { this -> pollTray() }
+
+fun countBadge(): String {
+    val n = shown.size()
+    val total = entries.size()
+    if (n == total) {
+        return "${total} ouvert${if (total > 1) { "s" } else { "" }}"
+    }
+    return "${n} / ${total}"
+}
+
+fun pidLabel(pid: Int): String = if (pid > 0) { "${pid}" } else { "—" }
+
+fun procLabel(name: String): String = if (name.isEmpty()) { "(inconnu / root)" } else { copy name }
+
+pub fun mut initApp(): Unit {
+    if (initialized) {
+        return
+    }
+    initialized = true
+    status = "Chargement des ports…"
+    trayNote = startTray(0)
+    startPortsWorker()
+}
+
+pub fun mut refresh(): Unit {
+    status = "Actualisation…"
+    statusErr = false
+    requestRefresh()
+}
+
+pub fun mut syncPorts(): Unit {
+    val v = latestPortsVersion()
+    if (v == lastVersion) {
+        return
+    }
+    lastVersion = v
+    val snap = copyPortsSnapshot()
+    if (!snap.error.isEmpty()) {
+        status = copy snap.error
+        statusErr = true
+        return
+    }
+    entries = copy snap.entries
+    shown = filterPorts(entries, proto, query, onlyKillable)
+    status = "${entries.size()} port${if (entries.size() > 1) { "s" } else { "" }} détecté${if (entries.size() > 1) { "s" } else { "" }}"
+    statusErr = false
+    refreshTrayTooltip(entries.size())
+}
+
+pub fun mut setQuery(text: String): Unit {
+    query = copy text
+    shown = filterPorts(entries, proto, query, onlyKillable)
+}
+
+pub fun mut setProto(p: String): Unit {
+    proto = copy p
+    shown = filterPorts(entries, proto, query, onlyKillable)
+}
+
+pub fun mut toggleKillable(): Unit {
+    onlyKillable = !onlyKillable
+    shown = filterPorts(entries, proto, query, onlyKillable)
+}
+
+pub fun mut killRow(k: Int, force: Bool): Unit {
+    if (k < 0 || k >= shown.size()) {
+        return
+    }
+    val entry = copy shown.get(k)
+    val label = if (entry.process.isEmpty()) { "PID ${entry.pid}" } else { "${entry.process} (${entry.pid})" }
+    when (killPid(entry.pid, force)) {
+        ok _ -> {
+            val sigName = if (force) { "SIGKILL" } else { "SIGTERM" }
+            refresh()
+            status = "${sigName} envoyé à ${label} (port ${entry.portText})"
+            statusErr = false
+        }
+        error e -> {
+            status = "Erreur : $e"
+            statusErr = true
+        }
+    }
+}
+
+pub fun mut pollTray(): Unit {
+    val events = takeTrayEvents()
+    var i = 0
+    while (i < events.size()) {
+        val ev = events.get(i)
+        if (ev.kind == "menu") {
+            if (ev.id == 1) {
+                refresh()
+            } else if (ev.id == 2) {
+                stopTrayAndExit()
+            }
+        }
+        i += 1
+    }
+}
+</script>
