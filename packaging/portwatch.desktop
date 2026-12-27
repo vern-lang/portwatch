@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=PortWatch
-Comment=Liste les ports ouverts et permet de tuer les processus associés
+Comment=List open ports and terminate owning processes
 Exec=/usr/bin/portwatch
 Icon=portwatch
 Terminal=false

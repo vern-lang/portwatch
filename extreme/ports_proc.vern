@@ -1,5 +1,5 @@
-// Lecture directe de /proc/net/{tcp,tcp6,udp,udp6} + /proc/<pid>/fd + /proc/<pid>/comm.
-// Zéro sous-processus (`ss` / `kill`), zéro allocation superflue.
+// Direct reads of /proc/net/{tcp,tcp6,udp,udp6} + /proc/<pid>/fd + /proc/<pid>/comm.
+// Zero subprocesses (`ss` / `kill`), minimal allocations.
 
 import io.fs
 import x11_ffi.*
@@ -58,7 +58,7 @@ fun hexByte(s: String, off: Int): Int {
     return (hi shl 4) or lo
 }
 
-// Convertit une IPv4 hexadécimale little-endian (`/proc/net/tcp`) en `a.b.c.d`.
+// Decode a little-endian hex IPv4 address from `/proc/net/tcp` into `a.b.c.d`.
 fun decodeIpv4(hex: String): String {
     if (hex.size() != 8) {
         return copy hex
@@ -70,7 +70,7 @@ fun decodeIpv4(hex: String): String {
     return "${b0}.${b1}.${b2}.${b3}"
 }
 
-// Simplifie l'affichage d'une IPv6 de `/proc/net/tcp6`.
+// Simplify IPv6 display from `/proc/net/tcp6`.
 fun decodeIpv6(hex: String): String {
     if (hex == "00000000000000000000000000000000") {
         return "::"
@@ -121,7 +121,7 @@ fun isDigits(s: String): Bool {
     return true
 }
 
-// Lit un lien /proc/<pid>/fd/<n> et renvoie l'inode si c'est `socket:[12345]`, sinon "".
+// Read a /proc/<pid>/fd/<n> symlink and return the inode if it matches `socket:[12345]`.
 fun readSocketInode(path: String): String {
     unsafe {
         val buf = Memory.stackAlloc<UByte>(256L)
@@ -152,7 +152,7 @@ fun readSocketInode(path: String): String {
     }
 }
 
-// Scanne /proc/<pid>/fd uniquement pour les inodes présents dans `wanted`.
+// Scan /proc/<pid>/fd only for inodes present in `wanted`.
 fun buildInodeMap(wanted: Set<String>): Map<String, InodeOwner> {
     var map = mutableMapOf<String, InodeOwner>()
     if (wanted.isEmpty()) {
@@ -194,7 +194,7 @@ fun readProcTable(path: String, proto: String, isV6: Bool, listenState: String, 
         return
     }
     val lines = text.split("\n")
-    // Ligne 0 = en-tête.
+    // Line 0 is the header.
     var i = 1
     while (i < lines.size()) {
         val cols = splitSpaces(lines.get(i))
@@ -244,7 +244,7 @@ fun sortEntries(mut items: List<PortEntry>): List<PortEntry> {
 pub fun listOpenPorts(): List<PortEntry> {
     var raw = mutableListOf<RawPort>()
     var wanted = mutableSetOf<String>()
-    // TCP LISTEN = 0A ; UDP ouvert = 07.
+    // TCP LISTEN = 0A; UDP open = 07.
     readProcTable("/proc/net/tcp", "TCP", false, "0A", raw, wanted)
     readProcTable("/proc/net/tcp6", "TCP", true, "0A", raw, wanted)
     readProcTable("/proc/net/udp", "UDP", false, "07", raw, wanted)
@@ -299,14 +299,14 @@ pub fun filterPorts(all: List<PortEntry>, protoFilter: String, onlyKillable: Boo
 
 pub fun killProcess(pid: Int, force: Bool): String {
     if (pid <= 0) {
-        return "PID inconnu (droits insuffisants)"
+        return "Unknown PID (insufficient permissions)"
     }
     val sig = if (force) { 9 } else { 15 }
     val rc = unsafe { kill(pid, sig) }
     if (rc != 0) {
-        return "Echec kill(${pid}, ${sig}) — droits insuffisants ?"
+        return "Failed kill(${pid}, ${sig}) - insufficient permissions?"
     }
-    return if (force) { "SIGKILL envoye au PID ${pid}" } else { "SIGTERM envoye au PID ${pid}" }
+    return if (force) { "SIGKILL sent to PID ${pid}" } else { "SIGTERM sent to PID ${pid}" }
 }
 
 fun extractStatusKb(text: String, prefix: String): Long {
@@ -330,13 +330,13 @@ fun formatKb(kb: Long): String {
         return "?"
     }
     if (kb < 1024L) {
-        return "${kb} Ko"
+        return "${kb} KB"
     }
     val tenths = (kb * 10L + 512L) / 1024L
-    return "${tenths / 10L}.${tenths % 10L} Mo"
+    return "${tenths / 10L}.${tenths % 10L} MB"
 }
 
-// Affiche RssAnon (vraie mémoire privée) + VmRSS total.
+// Display RssAnon (private memory) + total VmRSS.
 pub fun ramLabel(): String {
     val text = File.readText("/proc/self/status").orElse("")
     if (text.isEmpty()) {
@@ -344,5 +344,5 @@ pub fun ramLabel(): String {
     }
     val anon = extractStatusKb(text, "RssAnon:")
     val rss = extractStatusKb(text, "VmRSS:")
-    return "prive: ${formatKb(anon)} | RSS: ${formatKb(rss)}"
+    return "priv: ${formatKb(anon)} | RSS: ${formatKb(rss)}"
 }

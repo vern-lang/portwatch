@@ -10,7 +10,7 @@ stage="$dist/$pkg"
 pulse_dir="${PULSE_DIR:-$here/../pulse}"
 
 if [[ ! -d "$pulse_dir/pulse" ]]; then
-    echo "erreur : dépôt pulse introuvable dans $pulse_dir (définis PULSE_DIR)" >&2
+    echo "error: pulse repository not found in $pulse_dir (set PULSE_DIR)" >&2
     exit 1
 fi
 
@@ -22,7 +22,7 @@ mkdir -p \
     "$stage/usr/share/applications" \
     "$stage/usr/share/icons/hicolor/64x64/apps"
 
-echo "== Compilation de portwatch"
+echo "== Building portwatch"
 VERN_LIB="$pulse_dir" vern build --release "$here/main.vern" -o "$stage/usr/lib/portwatch/portwatch-bin"
 
 cat > "$stage/usr/bin/portwatch" <<'EOF'
@@ -33,7 +33,7 @@ exec /usr/lib/portwatch/portwatch-bin "$@"
 EOF
 chmod +x "$stage/usr/bin/portwatch"
 
-echo "== Copie des ressources"
+echo "== Copying assets"
 cp "$here/packaging/portwatch.desktop" "$stage/usr/share/applications/portwatch.desktop"
 cp "$here/assets/portwatch.png" "$stage/usr/share/icons/hicolor/64x64/apps/portwatch.png"
 
@@ -45,14 +45,14 @@ Priority: optional
 Architecture: ${arch}
 Maintainer: Brandon <brandon@localhost>
 Depends: libx11-6, libdbus-1-3, iproute2
-Description: Gestionnaire de ports ouverts avec icone tray
- Application desktop construite avec Pulse/Vern permettant de lister les ports
- TCP/UDP ouverts, de filtrer par port/processus/PID et de terminer (SIGTERM /
- SIGKILL) les processus associes, avec une icone dans la zone de notification.
+Description: Open port manager with system tray icon
+ Lightweight desktop application built with Pulse/Vern to list open TCP/UDP
+ ports, filter by port/process/PID, and terminate (SIGTERM / SIGKILL) owning
+ processes, with a system tray icon.
 EOF
 
-echo "== Construction du paquet .deb"
+echo "== Building .deb package"
 dpkg-deb --build "$stage" "$dist/${pkg}.deb"
 rm -rf "$stage"
-echo "Paquet pret : $dist/${pkg}.deb"
-echo "Installation : sudo dpkg -i $dist/${pkg}.deb"
+echo "Package ready: $dist/${pkg}.deb"
+echo "Install with: sudo dpkg -i $dist/${pkg}.deb"

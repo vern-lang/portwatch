@@ -1,5 +1,5 @@
-// Liaisons minimales libX11 + libc pour PortWatch Extreme.
-// Zéro SDL2, zéro FreeType, zéro HarfBuzz, zéro fontconfig, zéro D-Bus, zéro glib.
+// Minimal libX11 + libc bindings for PortWatch Extreme.
+// Zero SDL2, zero FreeType, zero HarfBuzz, zero fontconfig, zero D-Bus, zero glib.
 
 @extern(lib = "X11")
 pub fun XOpenDisplay(name: Address): Address

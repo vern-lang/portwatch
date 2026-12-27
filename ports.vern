@@ -52,7 +52,7 @@ fun refreshWorker(): Unit {
             }
         }
         wake()
-        // Attend au plus 3 s (12 x 250 ms) ou un signal manuel `requestRefresh()`.
+        // Wait up to 3s (12 x 250ms) or an explicit `requestRefresh()` signal.
         var ticks = 0
         while (ticks < 12) {
             if (REFRESH_TRIG.tryReceive() != null) {
@@ -80,8 +80,8 @@ pub fun latestPortsVersion(): Long = PORTS_STATE.value().lock { st -> st.version
 pub fun copyPortsSnapshot(): PortsSnapshot = PORTS_STATE.value().lock { st -> copy st }
 
 pub fun buildTrayModel(portCount: Int): TrayModel {
-    val suffix = if (portCount > 1) { "s" } else { "" }
-    val tip = "PortWatch — ${portCount} port${suffix} ouvert${suffix}"
+    val suffix = if (portCount == 1) { "" } else { "s" }
+    val tip = "PortWatch - ${portCount} open port${suffix}"
     return TrayModel {
         id = "portwatch",
         title = "PortWatch",
@@ -89,9 +89,9 @@ pub fun buildTrayModel(portCount: Int): TrayModel {
         tooltip = tip,
         status = "Active",
         menu = listOf(
-            trayItem(1, "Rafraîchir"),
+            trayItem(1, "Refresh"),
             traySeparator(),
-            trayItem(2, "Quitter")
+            trayItem(2, "Quit")
         )
     }
 }
@@ -99,7 +99,7 @@ pub fun buildTrayModel(portCount: Int): TrayModel {
 pub fun startTray(portCount: Int): String {
     when (showTray(buildTrayModel(portCount))) {
         ok _ -> return ""
-        error e -> return "Icône tray indisponible : $e"
+        error e -> return "Tray icon unavailable: $e"
     }
 }
 
@@ -119,7 +119,7 @@ pub fun stopTrayAndExit(): Unit {
     exit(0)
 }
 
-// Découpe une ligne non vide de `ss -tulpnH` en champs séparés par des espaces.
+// Split a non-empty `ss -tulpnH` line into whitespace-separated fields.
 fun splitFields(line: String): List<String> {
     var out = mutableListOf<String>()
     var cur = ""
@@ -142,8 +142,8 @@ fun splitFields(line: String): List<String> {
     return out
 }
 
-// Extrait `(adresse, port)` depuis un champ Local Address:Port comme `127.0.0.1:3000`
-// ou `[::]:5353` ou `*:8080`.
+// Extract `(address, port)` from a Local Address:Port field like `127.0.0.1:3000`
+// or `[::]:5353` or `*:8080`.
 fun splitHostPort(hp: String): List<String> {
     var i = hp.size() - 1
     while (i >= 0) {
@@ -157,7 +157,7 @@ fun splitHostPort(hp: String): List<String> {
     return listOf(copy hp, "")
 }
 
-// Extrait le premier PID trouvé dans `users:(("chrome",pid=5152,fd=387))`.
+// Extract the first PID found in `users:(("chrome",pid=5152,fd=387))`.
 fun extractPid(info: String): Int {
     val needle = "pid="
     val idx = info.indexOf(needle)
@@ -178,7 +178,7 @@ fun extractPid(info: String): Int {
     return num.toInt().orElse(-1)
 }
 
-// Extrait le premier nom de processus trouvé dans `users:(("chrome",pid=5152,fd=387))`.
+// Extract the first process name found in `users:(("chrome",pid=5152,fd=387))`.
 fun extractProcess(info: String): String {
     val marker = "((\""
     val idx = info.indexOf(marker)
@@ -240,7 +240,7 @@ pub fun parseSsLine(line: String): PortEntry? {
     }
 }
 
-// Trie les entrées par numéro de port croissant puis par protocole.
+// Sort entries by ascending port number, then protocol.
 fun sortEntries(mut items: List<PortEntry>): List<PortEntry> {
     var i = 1
     while (i < items.size()) {
@@ -260,17 +260,17 @@ fun sortEntries(mut items: List<PortEntry>): List<PortEntry> {
     return items
 }
 
-// Liste les ports ouverts (TCP/UDP en écoute) via `ss -tulpnH`.
+// List open listening TCP/UDP ports via `ss -tulpnH`.
 pub fun listOpenPorts(): List<PortEntry> ! String {
     val out = exec.run("ss", listOf("-tulpnH")).catch { err ->
-        fail "Impossible d'exécuter ss : $err"
+        fail "Failed to run ss: $err"
     }
     if (!out.success()) {
         val msg = out.stderrText().orElse("").trim()
-        fail if (msg.isEmpty()) { "ss a échoué (code ${out.code})" } else { msg }
+        fail if (msg.isEmpty()) { "ss failed (exit code ${out.code})" } else { msg }
     }
     val text = out.stdoutText().catch { err ->
-        fail "Sortie ss invalide (UTF-8) : $err"
+        fail "Invalid UTF-8 output from ss: $err"
     }
     var result = mutableListOf<PortEntry>()
     var seen = mutableSetOf<String>()
@@ -306,15 +306,15 @@ pub fun filterPorts(all: List<PortEntry>, protoFilter: String, query: String, on
 
 pub fun killPid(pid: Int, force: Bool): Unit ! String {
     if (pid <= 0) {
-        fail "PID inconnu (droits insuffisants pour identifier ce processus)"
+        fail "Unknown PID (insufficient permissions to identify this process)"
     }
     val sig = if (force) { "-KILL" } else { "-TERM" }
     val out = exec.run("kill", listOf(sig, "${pid}")).catch { err ->
-        fail "Impossible d'exécuter kill : $err"
+        fail "Failed to run kill: $err"
     }
     if (!out.success()) {
         val msg = out.stderrText().orElse("").trim()
-        fail if (msg.isEmpty()) { "Échec de kill ${sig} ${pid} (code ${out.code})" } else { msg }
+        fail if (msg.isEmpty()) { "Failed to run kill ${sig} ${pid} (exit code ${out.code})" } else { msg }
     }
 }
 
@@ -339,10 +339,10 @@ fun formatKb(kb: Long): String {
         return "?"
     }
     val tenths = (kb * 10L + 512L) / 1024L
-    return "${tenths / 10L},${tenths % 10L} Mo"
+    return "${tenths / 10L}.${tenths % 10L} MB"
 }
 
-// Mémoire résidente privée + RSS de PortWatch.
+// Private resident memory + total RSS for PortWatch.
 pub fun ramLabel(): String {
     val text = File.readText("/proc/self/status").orElse("")
     if (text.isEmpty()) {

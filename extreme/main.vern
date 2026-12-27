@@ -1,7 +1,7 @@
-// PortWatch Extreme — pure X11 (zero SDL2, zero FreeType, zero HarfBuzz, zero fontconfig,
+// PortWatch Extreme - pure X11 (zero SDL2, zero FreeType, zero HarfBuzz, zero fontconfig,
 // zero D-Bus, zero glib, zero SHM framebuffer, 1 thread).
-// Rendu serveur X11 (`XFillRectangle` + `XDrawString`), icone XEMBED (`_NET_SYSTEM_TRAY_S0`),
-// redimensionnement dynamique 100% largeur/hauteur, scale HiDPI auto, `/proc/net/*` et `kill()`.
+// Server-side X11 rendering (`XFillRectangle` + `XDrawString`), XEMBED tray icon
+// (`_NET_SYSTEM_TRAY_S0`), dynamic 100% resize, auto HiDPI scaling, `/proc/net/*` and `kill()`.
 
 import x11_ffi.*
 import ports_proc.*
@@ -160,10 +160,10 @@ unsafe fun render(
     val pad = sx(14, sc)
     val baseY = sx(18, sc)
 
-    // Fond global
+    // Background
     fillRect(dpy, win, gc, 0x141820uL, 0, 0, winW, winH)
 
-    // En-tete
+    // Header
     fillRect(dpy, win, gc, 0x1B212CuL, 0, 0, winW, headerH)
     drawText(dpy, win, gc, 0xE6ECF5uL, pad, sx(27, sc), "PortWatch Extreme")
     fillRect(dpy, win, gc, 0x1F3A3DuL, sx(175, sc), sx(10, sc), sx(96, sc), sx(24, sc))
@@ -171,21 +171,21 @@ unsafe fun render(
     val refW = sx(100, sc)
     val refX = winW - refW - pad
     fillRect(dpy, win, gc, 0x2A3446uL, refX, sx(10, sc), refW, sx(24, sc))
-    drawText(dpy, win, gc, 0xE2E8F0uL, refX + sx(12, sc), sx(26, sc), "Rafraichir")
+    drawText(dpy, win, gc, 0xE2E8F0uL, refX + sx(12, sc), sx(26, sc), "Refresh")
 
-    // Barre filtres
+    // Filter bar
     fillRect(dpy, win, gc, 0x171C26uL, 0, headerH, winW, filterH)
     val fy = headerH + sx(6, sc)
     val tabH = sx(24, sc)
-    drawTab(dpy, win, gc, pad, fy, sx(58, sc), tabH, "Tous", proto == "ALL", 0x2DD4BFuL, sc)
+    drawTab(dpy, win, gc, pad, fy, sx(58, sc), tabH, "All", proto == "ALL", 0x2DD4BFuL, sc)
     drawTab(dpy, win, gc, pad + sx(64, sc), fy, sx(52, sc), tabH, "TCP", proto == "TCP", 0x38BDF8uL, sc)
     drawTab(dpy, win, gc, pad + sx(122, sc), fy, sx(52, sc), tabH, "UDP", proto == "UDP", 0xFBBF24uL, sc)
-    drawTab(dpy, win, gc, pad + sx(186, sc), fy, sx(90, sc), tabH, "Avec PID", onlyKillable, 0x38BDF8uL, sc)
+    drawTab(dpy, win, gc, pad + sx(186, sc), fy, sx(90, sc), tabH, "With PID", onlyKillable, 0x38BDF8uL, sc)
     if (winW > sx(560, sc)) {
-        drawText(dpy, win, gc, 0x64748BuL, winW - sx(250, sc), fy + sx(16, sc), "Molette: defiler | Fermer: tray")
+        drawText(dpy, win, gc, 0x64748BuL, winW - sx(250, sc), fy + sx(16, sc), "Wheel: scroll | Close: tray")
     }
 
-    // Colonnes dynamiques (s'etirent avec la largeur de la fenetre)
+    // Dynamic columns (stretch with window width)
     val cProto = pad
     val cPort = cProto + sx(64, sc)
     val cAddr = cPort + sx(74, sc)
@@ -198,12 +198,12 @@ unsafe fun render(
     fillRect(dpy, win, gc, 0x1E2532uL, 0, cy, winW, colH)
     drawText(dpy, win, gc, 0x7D8CA3uL, cProto, cy + baseY, "PROTO")
     drawText(dpy, win, gc, 0x7D8CA3uL, cPort, cy + baseY, "PORT")
-    drawText(dpy, win, gc, 0x7D8CA3uL, cAddr, cy + baseY, "ADRESSE")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cAddr, cy + baseY, "ADDRESS")
     drawText(dpy, win, gc, 0x7D8CA3uL, cPid, cy + baseY, "PID")
-    drawText(dpy, win, gc, 0x7D8CA3uL, cProc, cy + baseY, "PROCESSUS")
+    drawText(dpy, win, gc, 0x7D8CA3uL, cProc, cy + baseY, "PROCESS")
     drawText(dpy, win, gc, 0x7D8CA3uL, cAct, cy + baseY, "ACTION")
 
-    // Lignes visibles
+    // Visible rows
     val listTop = cy + colH
     val listH = (winH - listTop - footerH).max(0)
     val maxVisible = listH / rowH
@@ -212,7 +212,7 @@ unsafe fun render(
     val btnH = sx(20, sc)
     val btnOffY = (rowH - btnH) / 2
     if (shown.isEmpty()) {
-        drawText(dpy, win, gc, 0x64748BuL, winW / 2 - sx(70, sc), listTop + sx(40, sc), "Aucun port ouvert.")
+        drawText(dpy, win, gc, 0x64748BuL, winW / 2 - sx(70, sc), listTop + sx(40, sc), "No open ports.")
     } else {
         var row = 0
         while (row < maxVisible) {
@@ -232,7 +232,7 @@ unsafe fun render(
             drawText(dpy, win, gc, 0x94A3B8uL, cAddr, ty, e.addr)
             val pidStr = if (e.pid > 0) { "${e.pid}" } else { "-" }
             drawText(dpy, win, gc, 0xCBD5E1uL, cPid, ty, pidStr)
-            val procStr = if (e.process.isEmpty()) { "(root / systeme)" } else { copy e.process }
+            val procStr = if (e.process.isEmpty()) { "(root / system)" } else { copy e.process }
             val procCol = if (e.process.isEmpty()) { 0x475569uL } else { 0xE2E8F0uL }
             drawText(dpy, win, gc, procCol, cProc, ty, procStr)
 
@@ -243,13 +243,13 @@ unsafe fun render(
                 fillRect(dpy, win, gc, 0x4A1D1FuL, fx, ry + btnOffY, forceW, btnH)
                 drawText(dpy, win, gc, 0xFCA5A5uL, fx + sx(10, sc), ty, "Force")
             } else {
-                drawText(dpy, win, gc, 0x475569uL, cAct, ty, "protege")
+                drawText(dpy, win, gc, 0x475569uL, cAct, ty, "protected")
             }
             row += 1
         }
     }
 
-    // Barre d'etat
+    // Status bar
     val fy2 = winH - footerH
     fillRect(dpy, win, gc, 0x10141BuL, 0, fy2, winW, footerH)
     drawText(dpy, win, gc, 0x94A3B8uL, pad, fy2 + baseY, status)
@@ -296,7 +296,7 @@ fun main(): Unit {
     unsafe {
         val dpy = XOpenDisplay(Memory.nullAddress())
         if (dpy.isNull()) {
-            println("Erreur : impossible d'ouvrir DISPLAY X11")
+            println("Error: unable to open X11 DISPLAY")
             exit(1)
         }
         val screen = XDefaultScreen(dpy)
@@ -337,7 +337,7 @@ fun main(): Unit {
         var scroll = 0
         var entries = listOpenPorts()
         var shown = filterPorts(entries, proto, onlyKillable)
-        var status = "${entries.size()} port(s) ouvert(s) (mode /proc/net)"
+        var status = "${entries.size()} open port(s) (/proc/net mode)"
         var ram = ramLabel()
 
         render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
@@ -432,7 +432,7 @@ fun main(): Unit {
                             if (inRect(mx, my, refX, sx(10, sc), refW, sx(24, sc))) {
                                 entries = listOpenPorts()
                                 shown = filterPorts(entries, proto, onlyKillable)
-                                status = "${entries.size()} port(s) ouvert(s)"
+                                status = "${entries.size()} open port(s)"
                             } else if (inRect(mx, my, pad, fy, sx(58, sc), tabH)) {
                                 proto = "ALL"; scroll = 0
                                 shown = filterPorts(entries, proto, onlyKillable)
@@ -476,7 +476,7 @@ fun main(): Unit {
             if (ready == 0 && visible) {
                 entries = listOpenPorts()
                 shown = filterPorts(entries, proto, onlyKillable)
-                status = "${entries.size()} port(s) ouvert(s)"
+                status = "${entries.size()} open port(s)"
                 ram = ramLabel()
                 render(dpy, win, gc, winW, winH, sc, shown, entries.size(), proto, onlyKillable, scroll, status, ram)
             }
