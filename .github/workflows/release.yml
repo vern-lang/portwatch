@@ -21,14 +21,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 llvm-18 llvm-18-dev lld-18 \
-            ocaml-nox ocaml-dune \
             libx11-dev libdbus-1-dev libssl-dev \
             dpkg-dev git curl tar
 
-      - name: Install Vern compiler
+      - name: Install Vern compiler from seed
         run: |
           git clone --depth 1 https://github.com/vern-lang/vern.git /tmp/vern
-          bash /tmp/vern/install.sh --compiler-only --prefix "$HOME/.local"
+          curl -fsSL --proto '=https' \
+            -o /tmp/vern-seed \
+            https://github.com/vern-lang/vern/releases/download/v0.1.0-seed/vern-linux-x86_64
+          echo "95ab643ffefc584d0a921e85a0ff4cd6a6d7c67393c01d826c54834acfa94e96  /tmp/vern-seed" | sha256sum -c -
+          chmod +x /tmp/vern-seed
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/vern"
+          cp /tmp/vern-seed "$HOME/.local/bin/vern"
+          cp -r /tmp/vern/lib "$HOME/.local/share/vern/lib"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Checkout Pulse
