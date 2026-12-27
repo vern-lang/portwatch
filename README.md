@@ -9,7 +9,7 @@ Lightweight Linux desktop app built with [Pulse](https://github.com/vern-lang/pu
 Download the latest `.deb` package from [GitHub Releases](https://github.com/vern-lang/portwatch/releases/latest):
 
 ```bash
-sudo dpkg -i portwatch_0.1.3_amd64.deb
+sudo dpkg -i portwatch_0.1.4_amd64.deb
 ```
 
 The installed `/usr/bin/portwatch` launcher enables `PULSE_RENDER=direct` and `VERN_PROCS=1` by default (~0.56 MB private RAM / ~4.8 MB RSS, constant even in 4K fullscreen).
@@ -37,5 +37,5 @@ Render modes (using `pulse.backend.native`):
 
 ```bash
 ./packaging/build-deb.sh
-sudo dpkg -i dist/portwatch_0.1.3_amd64.deb
+sudo dpkg -i dist/portwatch_0.1.4_amd64.deb
 ```

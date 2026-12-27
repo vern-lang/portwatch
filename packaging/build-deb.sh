@@ -2,7 +2,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-version="0.1.3"
+version="0.1.4"
 arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 pkg="portwatch_${version}_${arch}"
 dist="$here/dist"
