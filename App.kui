@@ -102,7 +102,7 @@
     <box dir="row" width="fill" height="30" padx="20" gap="12" align="center" bg="#0A0E14">
       <label font="small" :fg="if (statusErr) { 0xFF7B72 } else { 0x8B949E }">{{ status }}</label>
       <spacer />
-      <label font="small" fg="#484F58">v0.1.7</label>
+      <label font="small" fg="#484F58">v0.1.8</label>
       <label font="small" fg="#484F58">Auto-refresh: 3 s</label>
       <label font="small" bold fg="#2DD4BF">{{ ram }}</label>
     </box>
